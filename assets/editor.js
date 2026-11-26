@@ -6,6 +6,8 @@
   let originalBodyEditable = null, originalSpellcheck = null, doctype = '<!doctype html>';
   let artifactToken = '', ready = false, objectURLs = [], loadVersion = 0;
   let savedRange = null;
+  let currentHandle = null, fileHandles = new Map(), originalSource = '';
+  let savingOriginal = false, editRevision = 0;
   const linkedStyles = new WeakMap();
   const formatButtons = Array.from(document.querySelectorAll('.formatbar button'));
   function rememberSelection() {
@@ -38,8 +40,9 @@
     }
   }
   function changed() {
+    editRevision++;
     dirty = true;
-    status(currentName + ' — есть изменения. Скачайте файл, чтобы сохранить их.');
+    status(currentName + ' — есть изменения. Нажмите «Сохранить изменения» или скачайте копию.');
   }
   function command(name, value = null) {
     if (!ready) return false;
@@ -278,7 +281,10 @@
     if (!applied) status('Не удалось изменить таблицу. Поставьте курсор на странице и повторите действие.');
   });
   const status = text => { by('status').textContent = text; };
-  const canLeave = () => !dirty || confirm('Есть изменения, которые ещё не скачаны. Открыть другую страницу и потерять эти изменения?');
+  const canLeave = () => {
+    if (savingOriginal) { status('Дождитесь завершения сохранения.'); return false; }
+    return !dirty || confirm('Есть несохранённые изменения. Открыть другую страницу и потерять эти изменения?');
+  };
   function resolvePath(base, ref) {
     if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(ref)) return null;
     const parts = (ref.startsWith('/') ? '' : base.slice(0, base.lastIndexOf('/') + 1)) + ref.split(/[?#]/)[0];
@@ -299,15 +305,17 @@
       return `url("${url}${ref.includes('#') ? '#' + ref.split('#')[1] : ''}")`;
     });
   }
-  async function openPage(file, path) {
+  async function openPage(file, path, handle = null) {
     const version = ++loadVersion;
     ready = false; savedRange = null; by('save').disabled = true;
+    currentHandle = null; updateSaveOriginal();
     by('styles').disabled = true;
     by('block-format').disabled = true;
     formatButtons.forEach(button => { button.disabled = true; });
     status('Открываю страницу…');
     const source = await file.text();
     if (version !== loadVersion) return;
+    currentHandle = handle; originalSource = source;
     objectURLs.forEach(url => URL.revokeObjectURL(url)); objectURLs = [];
     const doc = new DOMParser().parseFromString(source, 'text/html');
     if (doc.querySelector('frameset')) throw new Error('Страницы с frameset не поддерживаются.');
@@ -344,7 +352,7 @@
       }
       body.contentEditable = 'true'; body.spellcheck = true;
       frame.contentDocument.execCommand('defaultParagraphSeparator', false, 'p');
-      body.addEventListener('input', () => { dirty = true; status(currentName + ' — есть изменения. Скачайте файл, чтобы сохранить их.'); });
+      body.addEventListener('input', changed);
       body.addEventListener('click', event => { if (event.target.closest('a,button,input,select,textarea')) event.preventDefault(); });
       body.addEventListener('submit', event => event.preventDefault());
       body.addEventListener('paste', event => {
@@ -369,6 +377,7 @@
       });
       body.addEventListener('keydown', shortcut);
       ready = true; dirty = false;
+      updateSaveOriginal();
       by('block-format').disabled = false; by('block-format').value = 'p';
       by('styles').disabled = false;
       frame.contentDocument.addEventListener('selectionchange', rememberSelection);
@@ -417,8 +426,7 @@
       if (version === loadVersion && ready) by('styles').disabled = false;
     }
   });
-  function save() {
-    if (!ready) return;
+  function serializePage() {
     const clone = frame.contentDocument.documentElement.cloneNode(true);
     clone.querySelectorAll('[data-editor-table-target]').forEach(table => table.removeAttribute('data-editor-table-target'));
     clone.querySelectorAll('[data-editor-artifact]').forEach(node => {
@@ -428,40 +436,138 @@
     for (const [name, value] of [['contenteditable', originalBodyEditable], ['spellcheck', originalSpellcheck]]) {
       if (value === null) body.removeAttribute(name); else body.setAttribute(name, value);
     }
-    const html = (doctype ? doctype + '\n' : '') + clone.outerHTML + '\n';
+    return (doctype ? doctype + '\n' : '') + clone.outerHTML + '\n';
+  }
+  function save() {
+    if (!ready) return;
+    const html = serializePage();
     const url = URL.createObjectURL(new Blob([html], { type: 'text/html;charset=utf-8' }));
     const anchor = document.createElement('a'); anchor.href = url; anchor.download = currentName;
     document.body.append(anchor); anchor.click(); anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
-    dirty = false;
-    status('Файл передан браузеру для скачивания. Замените им исходный ' + currentName + ' в прежней папке.');
+    status('Копия передана браузеру для скачивания. Исходный файл не изменён.');
+  }
+  function updateSaveOriginal() {
+    by('save-original').disabled = !ready || !currentHandle || savingOriginal;
+    by('save-help').textContent = currentHandle
+      ? '«Сохранить изменения» и Ctrl+S записывают правки в ' + currentPath + ' на прежнем месте, без дубликата.'
+      : 'Для записи в исходный файл откройте HTML или папку в браузере с поддержкой доступа к файлам. Сейчас доступно скачивание копии.';
+  }
+  async function saveOriginal() {
+    if (!ready || savingOriginal) return;
+    if (!currentHandle) {
+      status('Запись в исходный файл недоступна. Откройте его через «Открыть HTML» в поддерживаемом браузере или скачайте копию.');
+      return;
+    }
+    const handle = currentHandle, version = loadVersion, revision = editRevision;
+    const source = originalSource, path = currentPath;
+    savingOriginal = true; updateSaveOriginal();
+    let stream = null;
+    try {
+      const html = serializePage();
+      const permission = {mode: 'readwrite'};
+      if (await handle.queryPermission(permission) !== 'granted' &&
+          await handle.requestPermission(permission) !== 'granted') {
+        throw new Error('Браузер не разрешил запись. Правки остаются в редакторе.');
+      }
+      const diskFile = await handle.getFile();
+      if (await diskFile.text() !== source) {
+        throw new Error('Файл на диске изменён другой программой. Скачайте свои правки отдельной копией и заново откройте исходный файл.');
+      }
+      stream = await handle.createWritable();
+      await stream.write(html);
+      await stream.close();
+      stream = null;
+      if (version === loadVersion && currentHandle === handle) {
+        originalSource = html;
+        if (revision === editRevision) dirty = false;
+        status('Изменения сохранены в исходный файл: ' + path +
+          (revision === editRevision ? '.' : '. Есть новые правки — сохраните ещё раз.'));
+      }
+    } catch (error) {
+      if (stream) { try { await stream.abort(); } catch {} }
+      if (version === loadVersion) status('Не удалось сохранить: ' + error.message);
+    } finally {
+      savingOriginal = false; updateSaveOriginal();
+    }
   }
   function shortcut(event) {
-    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); save(); }
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); saveOriginal(); }
   }
+  // Keep the original handles: downloading or choosing an output folder cannot
+  // reliably identify the source file, especially for nested project pages.
+  by('open').addEventListener('click', async event => {
+    if (typeof window.showOpenFilePicker !== 'function') return;
+    event.preventDefault();
+    if (!canLeave()) return;
+    try {
+      const [handle] = await window.showOpenFilePicker({
+        multiple: false, types: [{description: 'HTML', accept: {'text/html': ['.html', '.htm']}}]
+      });
+      const file = await handle.getFile();
+      files = new Map(); fileHandles = new Map(); by('pages').hidden = true;
+      await openPage(file, file.name, handle);
+    } catch (error) {
+      if (error.name !== 'AbortError') status('Не удалось открыть файл: ' + error.message);
+    }
+  });
+  async function readProject(directory, prefix, projectFiles, handles) {
+    for await (const [name, handle] of directory.entries()) {
+      const path = prefix + name;
+      if (handle.kind === 'directory') {
+        if (name !== '.git' && name !== 'node_modules') await readProject(handle, path + '/', projectFiles, handles);
+      } else {
+        projectFiles.set(path, await handle.getFile());
+        handles.set(path, handle);
+      }
+    }
+  }
+  async function selectProjectPage(path) {
+    const handle = fileHandles.get(path);
+    const file = handle ? await handle.getFile() : files.get(path);
+    await openPage(file, path, handle || null);
+  }
+  async function showProject(projectFiles, handles = new Map()) {
+    const pages = Array.from(projectFiles.keys()).filter(path => /\.html?$/i.test(path) && !/(^|\/)editor\.html$/i.test(path)).sort();
+    if (!pages.length) { status('В выбранной папке нет HTML-страниц.'); return; }
+    files = projectFiles; fileHandles = handles;
+    by('pages').replaceChildren();
+    for (const path of pages) { const option = document.createElement('option'); option.value = path; option.textContent = path; by('pages').append(option); }
+    by('pages').hidden = false;
+    await selectProjectPage(pages[0]);
+  }
+  by('folder').addEventListener('click', async event => {
+    if (typeof window.showDirectoryPicker !== 'function') return;
+    event.preventDefault();
+    if (!canLeave()) return;
+    try {
+      const directory = await window.showDirectoryPicker({mode: 'read'});
+      const projectFiles = new Map(), handles = new Map();
+      await readProject(directory, '', projectFiles, handles);
+      await showProject(projectFiles, handles);
+    } catch (error) {
+      if (error.name !== 'AbortError') status('Не удалось открыть папку: ' + error.message);
+    }
+  });
   by('open').addEventListener('change', async event => {
     const file = event.target.files[0]; event.target.value = '';
     if (!file || !canLeave()) return;
-    files = new Map(); by('pages').hidden = true;
+    files = new Map(); fileHandles = new Map(); by('pages').hidden = true;
     try { await openPage(file, file.name); } catch (error) { status('Не удалось открыть файл: ' + error.message); }
   });
   by('folder').addEventListener('change', async event => {
     const selected = Array.from(event.target.files); event.target.value = '';
     if (!selected.length || !canLeave()) return;
-    files = new Map(selected.map(file => [file.webkitRelativePath.split('/').slice(1).join('/'), file]));
-    const pages = Array.from(files.keys()).filter(path => /\.html?$/i.test(path) && !/(^|\/)editor\.html$/i.test(path)).sort();
-    by('pages').replaceChildren();
-    for (const path of pages) { const option = document.createElement('option'); option.value = path; option.textContent = path; by('pages').append(option); }
-    by('pages').hidden = !pages.length;
-    if (!pages.length) { status('В выбранной папке нет HTML-страниц.'); return; }
-    try { await openPage(files.get(pages[0]), pages[0]); } catch (error) { status('Не удалось открыть файл: ' + error.message); }
+    const projectFiles = new Map(selected.map(file => [file.webkitRelativePath.split('/').slice(1).join('/'), file]));
+    try { await showProject(projectFiles); } catch (error) { status('Не удалось открыть файл: ' + error.message); }
   });
   by('pages').addEventListener('change', async event => {
     const path = event.target.value;
     if (!canLeave()) { event.target.value = currentPath; return; }
-    try { await openPage(files.get(path), path); } catch (error) { status('Не удалось открыть файл: ' + error.message); }
+    try { await selectProjectPage(path); } catch (error) { status('Не удалось открыть файл: ' + error.message); }
   });
   by('save').addEventListener('click', save);
+  by('save-original').addEventListener('click', saveOriginal);
   for (const command of ['undo', 'redo']) by(command).addEventListener('click', () => {
     if (!ready) return;
     restoreSelection();
@@ -488,6 +594,3 @@ showHeader.addEventListener("click", function () {
   header.hidden = false;
   showHeader.hidden = true;
 });
-
-
-
