@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="ru">
+
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Визуальный редактор HTML</title>
+  <link rel="stylesheet" href="assets/editor.css">
+</head>
+
+<body>
+  <header id="header">
+    <div class="header-title">
+      <h1>Визуальный редактор HTML</h1>
+      <button id="hideHeader">Скрыть</button>
+    </div>
+    <p>Откройте страницу, щёлкните по тексту и исправьте его. Файлы обрабатываются в вашем браузере.</p>
+    <div class="toolbar">
+      <label class="picker">Открыть HTML<input id="open" type="file" accept=".html,.htm"></label>
+      <label class="picker">Открыть папку проекта<input id="folder" type="file" webkitdirectory multiple></label>
+      <label class="picker">Подключить CSS<input id="styles" type="file" accept=".css,text/css" multiple disabled></label>
+      <select id="pages" class="filename" aria-label="Страница проекта" hidden></select>
+    </div>
+    <div class="savebar">
+      <button id="save" class="primary" disabled>Скачать исправленный HTML</button>
+      <span>Для картинки или таблицы поставьте курсор в место вставки. Чтобы изменить таблицу, выберите её ячейку и нажмите «Таблица». Enter — новый абзац, Shift+Enter — перенос строки.</span>
+    </div>
+  </header>
+  <button id="showHeader" hidden>Отобразить</button>
+  <main>
+    <div id="status" role="status" aria-live="polite">Файл пока не открыт.</div>
+    <div id="welcome">
+      <h2>Как редактировать главы книги</h2>
+      <ol>
+        <li>Нажмите <b>«Открыть папку проекта»</b> и выберите папку, в которой находятся <code>index.html</code>, <code>chapters</code> и <code>assets</code>. Если браузер попросит разрешение прочитать файлы, подтвердите выбор: на сервер они не отправляются.</li>
+        <li>Выберите главу в списке. Редактор подгрузит её стили из выбранной папки.</li>
+        <li>Исправьте текст прямо на странице. Для отмены используйте <b>Ctrl+Z</b> или кнопку «Отменить».</li>
+        <li>Нажмите <b>«Скачать исправленный HTML»</b> и замените им исходный файл в той же папке, сохранив имя. Ссылки на CSS и JavaScript сохраняются.</li>
+      </ol>
+      <p>Для отдельного HTML используйте «Открыть HTML», затем «Подключить CSS» и выберите файлы стилей, указанные в странице. Чтобы загрузить также локальные шрифты и фоновые картинки, откройте папку проекта целиком.</p>
+      <p>В режиме редактирования скрипты страницы отключены: кнопки и интерактивные схемы не запускаются. Их код сохраняется в скачанном файле. Сгенерированный скриптами текст здесь не отображается.</p>
+    </div>
+    <div class="formatbar" role="group" aria-label="Инструменты редактирования">
+      <select id="block-format" aria-label="Стиль абзаца" title="Стиль абзаца" disabled>
+        <option value="p">Обычный текст</option>
+        <option value="h1">Заголовок 1</option>
+        <option value="h2">Заголовок 2</option>
+        <option value="h3">Заголовок 3</option>
+        <option value="h4">Заголовок 4</option>
+        <option value="h5">Заголовок 5</option>
+        <option value="h6">Заголовок 6</option>
+      </select>
+      <button type="button" id="code" title="Вставить или изменить блок кода" aria-label="Вставить или изменить блок кода" disabled><span aria-hidden="true">&lt;/&gt;</span></button>
+      <span class="tool-divider" aria-hidden="true"></span>
+      <button type="button" id="undo" title="Отменить" aria-label="Отменить" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 5 4 10l5 5M4 10h9a6 6 0 0 1 0 12" transform="translate(0 -2)" />
+        </svg></button>
+      <button type="button" id="redo" title="Повторить" aria-label="Повторить" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m15 5 5 5-5 5m5-5h-9a6 6 0 0 0 0 12" transform="translate(0 -2)" />
+        </svg></button>
+      <span class="tool-divider" aria-hidden="true"></span>
+      <button type="button" data-command="bold" aria-pressed="false" title="Полужирный" aria-label="Полужирный" disabled><b aria-hidden="true">B</b></button>
+      <button type="button" data-command="italic" aria-pressed="false" title="Курсив" aria-label="Курсив" disabled><i aria-hidden="true">I</i></button>
+      <button type="button" data-command="underline" aria-pressed="false" title="Подчёркивание" aria-label="Подчёркивание" disabled><u aria-hidden="true">U</u></button>
+      <button type="button" data-command="superscript" aria-pressed="false" title="Верхний индекс" aria-label="Верхний индекс" disabled><span aria-hidden="true">x<sup>2</sup></span></button>
+      <button type="button" data-command="subscript" aria-pressed="false" title="Нижний индекс" aria-label="Нижний индекс" disabled><span aria-hidden="true">x<sub>2</sub></span></button>
+      <span class="tool-divider" aria-hidden="true"></span>
+      <button type="button" id="text-color" title="Цвет шрифта" aria-label="Цвет шрифта" disabled><span class="text-color-icon" aria-hidden="true">A</span></button>
+      <button type="button" id="highlight-color" title="Цвет фона текста" aria-label="Цвет фона текста" disabled><span class="highlight-color-icon" aria-hidden="true">A</span></button>
+      <button type="button" data-command="formatBlock" data-value="blockquote" title="Цитата" aria-label="Цитата" disabled><span class="quote-icon" aria-hidden="true">❝</span></button>
+      <span class="tool-divider" aria-hidden="true"></span>
+      <button type="button" id="link" title="Вставить ссылку" aria-label="Вставить ссылку" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m10 13 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0" transform="translate(1 1)" />
+        </svg></button>
+      <button type="button" data-command="unlink" title="Убрать ссылку" aria-label="Убрать ссылку" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="m9 6 1-1a4 4 0 0 1 6 0m2 2a4 4 0 0 1 0 6l-1 1M7 9l-2 2a4 4 0 0 0 6 6l2-2M3 3l18 18" />
+        </svg></button>
+      <button type="button" id="image" title="Вставить картинку" aria-label="Вставить картинку" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <circle cx="8" cy="8" r="1.5" />
+          <path d="m3 17 5-5 4 4 4-6 5 7" />
+        </svg></button>
+      <span class="tool-divider" aria-hidden="true"></span>
+      <button type="button" data-command="insertOrderedList" aria-pressed="false" title="Нумерованный список" aria-label="Нумерованный список" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10 6h11M10 12h11M10 18h11M3 4h1v5M3 9h3M3 15c0-3 4-3 3 0l-3 4h3" />
+        </svg></button>
+      <button type="button" data-command="insertUnorderedList" aria-pressed="false" title="Маркированный список" aria-label="Маркированный список" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 6h12M9 12h12M9 18h12" />
+          <circle cx="4" cy="6" r="1" />
+          <circle cx="4" cy="12" r="1" />
+          <circle cx="4" cy="18" r="1" />
+        </svg></button>
+      <span class="tool-divider" aria-hidden="true"></span>
+      <button type="button" id="table" title="Создать или изменить таблицу" aria-label="Создать или изменить таблицу" disabled><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8">
+          <rect x="3" y="3" width="18" height="18" rx="2" />
+          <path d="M3 9h18M3 15h18M9 3v18M15 3v18" />
+        </svg></button>
+      <input id="image-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+    </div>
+    <iframe id="preview" title="Редактируемая страница" sandbox="allow-same-origin" hidden></iframe>
+  </main>
+  <dialog id="color-dialog" aria-labelledby="color-title">
+    <form method="dialog">
+      <h2 id="color-title">Цвет шрифта</h2>
+      <label class="color-choice">Выберите цвет <input id="color-value" type="color" value="#19283c"></label>
+      <div class="color-actions">
+        <button type="submit" value="cancel">Отмена</button>
+        <button type="submit" value="apply" class="primary">Применить</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="table-dialog" aria-labelledby="table-title">
+    <form method="dialog" id="table-form">
+      <h2 id="table-title">Таблица</h2>
+      <div id="table-create">
+        <div class="table-fields">
+          <label>Строки <input id="table-rows" type="number" min="1" max="50" value="3" required></label>
+          <label>Столбцы <input id="table-columns" type="number" min="1" max="20" value="3" required></label>
+        </div>
+        <label class="table-heading"><input id="table-heading" type="checkbox" checked> Первая строка — заголовки</label>
+        <p>Таблица появится на месте курсора. Текст ячеек можно редактировать прямо на странице.</p>
+      </div>
+      <div id="table-edit" hidden>
+        <p>Операции выполняются относительно выбранной ячейки.</p>
+        <p id="table-notice" role="status"></p>
+        <div class="table-operations">
+          <button type="submit" value="row-before" data-structure>Строка выше</button>
+          <button type="submit" value="row-after" data-structure>Строка ниже</button>
+          <button type="submit" value="column-before" data-structure>Столбец слева</button>
+          <button type="submit" value="column-after" data-structure>Столбец справа</button>
+          <button type="submit" value="row-delete" data-structure>Удалить строку</button>
+          <button type="submit" value="column-delete" data-structure>Удалить столбец</button>
+          <button type="submit" value="delete">Удалить таблицу</button>
+        </div>
+      </div>
+      <div class="color-actions">
+        <button type="submit" value="cancel" formnovalidate>Отмена</button>
+        <button id="table-insert" type="submit" value="insert" class="primary">Вставить таблицу</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="code-dialog" aria-labelledby="code-title">
+    <form method="dialog">
+      <h2 id="code-title">Блок кода</h2>
+      <label for="code-value">Код</label>
+      <textarea id="code-value" rows="12" spellcheck="false" autocapitalize="off" autocomplete="off" required></textarea>
+      <p>Отступы и пустые строки сохраняются. Код отображается как текст.</p>
+      <div class="color-actions">
+        <button type="submit" value="cancel" formnovalidate>Отмена</button>
+        <button type="submit" value="apply" class="primary">Применить</button>
+      </div>
+    </form>
+  </dialog>
+  <script src="assets/editor.js"></script>
+</body>
+
+</html>
