@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const path = require('node:path');
 const source = fs.readFileSync(path.join(__dirname, '../assets/editor.js'), 'utf8');
 const saveCode = source.slice(source.indexOf('  function updateSaveOriginal()'), source.indexOf('  function shortcut(event)'));
-const projectCode = source.slice(source.indexOf('  async function readProject('), source.indexOf("  by('folder').addEventListener('click'"));
+const projectCode = source.slice(source.indexOf('  async function selectProjectPage('), source.indexOf("  by('open').addEventListener('change'"));
 
 function setup(options = {}) {
   const writes = [], elements = new Map();
@@ -13,7 +13,7 @@ function setup(options = {}) {
   const handle = {
     queryPermission: async () => options.permission || 'granted',
     requestPermission: async () => { requests++; return options.request || 'denied'; },
-    getFile: async () => ({text: async () => disk}),
+    getFile: async () => ({name: options.filename || 'first.html', text: async () => disk}),
     createWritable: async () => ({
       write: async html => {
         if (options.duringWrite) options.duringWrite(context);
@@ -26,7 +26,7 @@ function setup(options = {}) {
   };
   const context = vm.createContext({
     ready: true, savingOriginal: false, currentHandle: handle,
-    currentPath: 'chapters/first.html', loadVersion: 1, editRevision: 1,
+    currentName: 'first.html', currentPath: 'chapters/first.html', window: {}, loadVersion: 1, editRevision: 1,
     originalSource: 'original', dirty: true, message: '',
     serializePage: () => '<html>edited</html>',
     by: id => {
@@ -92,19 +92,46 @@ test('missing handle does not silently download or create a new file', async () 
   await state.context.saveOriginal();
   assert.equal(state.writes.length, 0);
   assert.equal(state.context.dirty, true);
-  assert.match(state.context.message, /недоступна/);
+  assert.match(state.context.message, /не поддерживает/);
 });
-test('nested project pages retain their exact handles and reopen from disk', async () => {
+test('project pages reopen using a verified original handle', async () => {
   const state = setup();
-  state.handle.kind = 'file';
-  const subdirectory = {kind: 'directory', async *entries() {yield ['first.html', state.handle];}};
-  const directory = {async *entries() {yield ['chapters', subdirectory];}};
-  const files = new Map(), handles = new Map();
-  await state.context.readProject(directory, '', files, handles);
-  assert.equal(handles.get('chapters/first.html'), state.handle);
-  state.context.files = files; state.context.fileHandles = handles;
+  state.context.fileHandles.set('chapters/first.html', state.handle);
   state.setDisk('freshly saved content');
   await state.context.selectProjectPage('chapters/first.html');
   assert.equal(state.context.opened[2], state.handle);
   assert.equal(await state.context.opened[0].text(), 'freshly saved content');
+});
+test('ordinary opening has no native-picker click interception', () => {
+  assert.equal(source.includes("by('open').addEventListener('click'"), false);
+  assert.equal(source.includes("by('folder').addEventListener('click'"), false);
+  assert.ok(source.includes("by('folder').addEventListener('change'"));
+});
+test('save is enabled after ordinary input opening and binds original once', async () => {
+  const state = setup(); state.context.currentHandle = null;
+  state.context.updateSaveOriginal();
+  assert.equal(state.elements.get('save-original').disabled, false);
+  let picks = 0;
+  state.context.window.showOpenFilePicker = async () => { picks++; return [state.handle]; };
+  await state.context.saveOriginal();
+  assert.equal(state.context.dirty, false);
+  assert.equal(state.context.currentHandle, state.handle);
+  await state.context.saveOriginal();
+  assert.equal(picks, 1);
+  assert.equal(state.writes.length, 2);
+});
+test('cancelling source selection preserves edits and re-enables save', async () => {
+  const state = setup(); state.context.currentHandle = null;
+  state.context.window.showOpenFilePicker = async () => { const e = new Error(); e.name = 'AbortError'; throw e; };
+  await state.context.saveOriginal();
+  assert.equal(state.context.dirty, true);
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.elements.get('save-original').disabled, false);
+});
+test('selecting a different filename never writes to it', async () => {
+  const state = setup({filename: 'other.html'}); state.context.currentHandle = null;
+  state.context.window.showOpenFilePicker = async () => [state.handle];
+  await state.context.saveOriginal();
+  assert.equal(state.writes.length, 0);
+  assert.equal(state.context.currentHandle, null);
 });

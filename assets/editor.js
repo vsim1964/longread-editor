@@ -448,32 +448,47 @@
     status('Копия передана браузеру для скачивания. Исходный файл не изменён.');
   }
   function updateSaveOriginal() {
-    by('save-original').disabled = !ready || !currentHandle || savingOriginal;
+    by('save-original').disabled = !ready || savingOriginal;
     by('save-help').textContent = currentHandle
       ? '«Сохранить изменения» и Ctrl+S записывают правки в ' + currentPath + ' на прежнем месте, без дубликата.'
-      : 'Для записи в исходный файл откройте HTML или папку в браузере с поддержкой доступа к файлам. Сейчас доступно скачивание копии.';
+      : 'При первом сохранении выберите тот же исходный HTML-файл и разрешите запись. Затем Ctrl+S сохраняет в него без повторного выбора.';
   }
   async function saveOriginal() {
     if (!ready || savingOriginal) return;
-    if (!currentHandle) {
-      status('Запись в исходный файл недоступна. Откройте его через «Открыть HTML» в поддерживаемом браузере или скачайте копию.');
+    if (!currentHandle && typeof window.showOpenFilePicker !== 'function') {
+      status('Этот браузер не поддерживает запись в исходный файл. Скачайте копию, чтобы сохранить правки. Прямое сохранение требует браузера с доступом к файловой системе.');
       return;
     }
-    const handle = currentHandle, version = loadVersion, revision = editRevision;
+    let handle = currentHandle;
+    const version = loadVersion, revision = editRevision;
+    const filename = currentName;
     const source = originalSource, path = currentPath;
     savingOriginal = true; updateSaveOriginal();
     let stream = null;
     try {
       const html = serializePage();
+      if (!handle) {
+        status('Выберите исходный файл «' + filename + '», чтобы разрешить сохранение в него.');
+        [handle] = await window.showOpenFilePicker({
+          multiple: false,
+          types: [{description: 'Исходный HTML-файл', accept: {'text/html': ['.html', '.htm']}}]
+        });
+      }
+      const diskFile = await handle.getFile();
+      if (diskFile.name !== filename) {
+        throw new Error('Выбран другой файл. Нужен исходный файл «' + filename + '». Ничего не записано.');
+      }
+      if (await diskFile.text() !== source) {
+        throw new Error('Содержимое файла на диске отличается от открытого оригинала. Возможно, выбран другой файл или оригинал изменён другой программой. Скачайте свои правки отдельной копией. Ничего не записано.');
+      }
       const permission = {mode: 'readwrite'};
       if (await handle.queryPermission(permission) !== 'granted' &&
           await handle.requestPermission(permission) !== 'granted') {
         throw new Error('Браузер не разрешил запись. Правки остаются в редакторе.');
       }
-      const diskFile = await handle.getFile();
-      if (await diskFile.text() !== source) {
-        throw new Error('Файл на диске изменён другой программой. Скачайте свои правки отдельной копией и заново откройте исходный файл.');
-      }
+      currentHandle = handle;
+      // Remember the verified handle when navigating between project pages.
+      if (files.has(path)) fileHandles.set(path, handle);
       stream = await handle.createWritable();
       await stream.write(html);
       await stream.close();
@@ -486,41 +501,13 @@
       }
     } catch (error) {
       if (stream) { try { await stream.abort(); } catch {} }
-      if (version === loadVersion) status('Не удалось сохранить: ' + error.message);
+      if (version === loadVersion) status(error.name === 'AbortError' ? 'Сохранение отменено. Правки остаются в редакторе.' : 'Не удалось сохранить: ' + error.message);
     } finally {
       savingOriginal = false; updateSaveOriginal();
     }
   }
   function shortcut(event) {
     if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); saveOriginal(); }
-  }
-  // Keep the original handles: downloading or choosing an output folder cannot
-  // reliably identify the source file, especially for nested project pages.
-  by('open').addEventListener('click', async event => {
-    if (typeof window.showOpenFilePicker !== 'function') return;
-    event.preventDefault();
-    if (!canLeave()) return;
-    try {
-      const [handle] = await window.showOpenFilePicker({
-        multiple: false, types: [{description: 'HTML', accept: {'text/html': ['.html', '.htm']}}]
-      });
-      const file = await handle.getFile();
-      files = new Map(); fileHandles = new Map(); by('pages').hidden = true;
-      await openPage(file, file.name, handle);
-    } catch (error) {
-      if (error.name !== 'AbortError') status('Не удалось открыть файл: ' + error.message);
-    }
-  });
-  async function readProject(directory, prefix, projectFiles, handles) {
-    for await (const [name, handle] of directory.entries()) {
-      const path = prefix + name;
-      if (handle.kind === 'directory') {
-        if (name !== '.git' && name !== 'node_modules') await readProject(handle, path + '/', projectFiles, handles);
-      } else {
-        projectFiles.set(path, await handle.getFile());
-        handles.set(path, handle);
-      }
-    }
   }
   async function selectProjectPage(path) {
     const handle = fileHandles.get(path);
@@ -536,19 +523,6 @@
     by('pages').hidden = false;
     await selectProjectPage(pages[0]);
   }
-  by('folder').addEventListener('click', async event => {
-    if (typeof window.showDirectoryPicker !== 'function') return;
-    event.preventDefault();
-    if (!canLeave()) return;
-    try {
-      const directory = await window.showDirectoryPicker({mode: 'read'});
-      const projectFiles = new Map(), handles = new Map();
-      await readProject(directory, '', projectFiles, handles);
-      await showProject(projectFiles, handles);
-    } catch (error) {
-      if (error.name !== 'AbortError') status('Не удалось открыть папку: ' + error.message);
-    }
-  });
   by('open').addEventListener('change', async event => {
     const file = event.target.files[0]; event.target.value = '';
     if (!file || !canLeave()) return;
